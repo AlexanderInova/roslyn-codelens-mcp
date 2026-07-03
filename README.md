@@ -145,6 +145,7 @@ Location-returning results include an `Origin` field (`source` or `metadata`) an
 ## Runtime configuration
 
 - `ROSLYN_CODELENS_OPEN_PROJECT_TIMEOUT_SECONDS` — per-project MSBuild load timeout (default `300`). When a project exceeds this duration during workspace open, it's recorded as a `SkippedProjects` entry with `kind: "Timeout"` and the rest of the solution still loads. Useful when a legacy or malformed project wedges the `BuildHost-net472` subprocess.
+- `ROSLYN_CODELENS_DISABLE_SHADOW_COPY` — set (to any value) to disable shadow-copying of analyzer and source-generator assemblies. By default they are copied to a temp directory before loading so the originals in `bin`/`obj` are never locked, matching Visual Studio/Rider behavior and keeping a concurrent `dotnet build` from failing with MSB3027. Disabling restores the previous (locking) behavior.
 
 ## Security: Trust Model
 

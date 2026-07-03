@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 
@@ -116,7 +117,39 @@ public class SolutionLoader
             return await OpenPerProjectAsync(solutionPath, classified, ct).ConfigureAwait(false);
         }
 
-        return (solution, workspace, Array.Empty<SkippedProject>());
+        return (RewriteAnalyzerReferences(solution), workspace, Array.Empty<SkippedProject>());
+    }
+
+    /// <summary>
+    /// Replaces every file-based analyzer reference in the solution with one backed by
+    /// the shadow-copying assembly loader, so background compilation and analyzer runs
+    /// load generator/analyzer assemblies from a temp copy instead of locking the
+    /// originals in the project's bin/obj (see <see cref="ShadowCopyAnalyzerAssemblyLoader"/>).
+    /// Must run before any compilation — analyzers/generators only load on the first
+    /// GetCompilationAsync/GetAnalyzers, which happens after this on the rewritten
+    /// solution. No-op when shadow-copying is disabled.
+    /// </summary>
+    private static Solution RewriteAnalyzerReferences(Solution solution)
+    {
+        if (!ShadowCopyAnalyzerAssemblyLoader.Enabled)
+            return solution;
+
+        var loader = ShadowCopyAnalyzerAssemblyLoader.Shared;
+        foreach (var projectId in solution.ProjectIds)
+        {
+            var project = solution.GetProject(projectId);
+            if (project is null || !project.AnalyzerReferences.OfType<AnalyzerFileReference>().Any())
+                continue;
+
+            var rewritten = project.AnalyzerReferences
+                .Select(r => r is AnalyzerFileReference file
+                    ? new AnalyzerFileReference(file.FullPath, loader)
+                    : r)
+                .ToList();
+            solution = solution.WithProjectAnalyzerReferences(projectId, rewritten);
+        }
+
+        return solution;
     }
 
     private static async Task<(Solution Solution, Workspace Workspace, IReadOnlyList<SkippedProject> Skipped)> OpenPerProjectAsync(
@@ -289,7 +322,7 @@ public class SolutionLoader
             SolutionId.CreateNewId(), VersionStamp.Create(), solutionPath, finalInfos);
         workspace.AddSolution(solutionInfo);
 
-        return (workspace.CurrentSolution, workspace, skipped);
+        return (RewriteAnalyzerReferences(workspace.CurrentSolution), workspace, skipped);
     }
 
     /// <summary>
