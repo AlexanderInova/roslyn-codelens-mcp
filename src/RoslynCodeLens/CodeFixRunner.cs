@@ -107,11 +107,11 @@ public static class CodeFixRunner
     private static IEnumerable<CodeFixProvider> LoadProvidersFromAnalyzer(
         AnalyzerReference analyzerRef, string projectLanguage, string diagnosticId)
     {
-        var fullPath = analyzerRef.FullPath;
-        if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
+        var assembly = LoadAnalyzerAssembly(analyzerRef);
+        if (assembly == null)
             yield break;
 
-        var types = LoadTypesFromAssembly(fullPath);
+        var types = GetTypes(assembly, analyzerRef.FullPath);
         if (types == null)
             yield break;
 
@@ -119,19 +119,33 @@ public static class CodeFixRunner
             yield return provider;
     }
 
-    private static Type[]? LoadTypesFromAssembly(string fullPath)
+    private static Assembly? LoadAnalyzerAssembly(AnalyzerReference analyzerRef)
     {
-        Assembly assembly;
+        // Load through the reference's own assembly loader instead of Assembly.LoadFrom.
+        // Once SolutionLoader has rewritten references, that loader shadow-copies the
+        // DLL (so we don't lock the original in bin\Debug), and it returns the same
+        // Assembly instance the analyzers were loaded from — keeping CodeFixProvider
+        // and DiagnosticAnalyzer type identities consistent.
+        if (analyzerRef is not AnalyzerFileReference fileRef)
+            return null;
+
+        var fullPath = fileRef.FullPath;
+        if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
+            return null;
+
         try
         {
-            assembly = Assembly.LoadFrom(fullPath);
+            return fileRef.AssemblyLoader.LoadFromPath(fullPath);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[roslyn-codelens] Failed to load analyzer assembly '{fullPath}': {ex}");
             return null;
         }
+    }
 
+    private static Type[]? GetTypes(Assembly assembly, string? fullPath)
+    {
         try
         {
             return assembly.GetTypes();
